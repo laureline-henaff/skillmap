@@ -35,8 +35,8 @@ class Employe{
 
     include_once('utils.php');
     $connexion = connect();
-    $sql = 'SELECT * FROM employes WHERE matricule=".$id.";';
-    $result = query($connexion, $sql);
+    $sql = "SELECT * FROM employes WHERE matricule = ?;";
+    $result = query($connexion, $sql, array($id));
 
     foreach($result as $e){
       $list[] = new Employe($e['matricule'], $e['nom'], $e['prenom']);
@@ -47,11 +47,11 @@ class Employe{
   }
 
   // Créer un employé
-  public function create($nom, $prenom){
+  public static function create($nom, $prenom){
     include_once('utils.php');
     $connexion = connect();
-    $sql = 'NSERT INTO employes (nom, prenom) VALUES ('.$nom.','.$prenom.');';
-    execute($connexion, $sql);
+    $sql = "INSERT INTO employes (nom, prenom) VALUES (?, ?);";
+    execute($connexion, $sql, array($nom, $prenom));
     disconnect($connexion);
   }
 
@@ -61,12 +61,12 @@ class Employe{
     $connexion = connect();
 
     // ATTENTION : il faudrait rajouter la gestion de l'intégrité !
-    $sql = "DELETE FROM avoir WHERE matricule=".$id.";";
-    execute($connexion, $sql);
+    $sql = "DELETE FROM avoir WHERE matricule = ?;";
+    execute($connexion, $sql, array($id));
 
     // Effacer l'employé
-    $sql = "DELETE FROM employes WHERE matricule=".$id.";";
-    execute($connexion, $sql);
+    $sql = "DELETE FROM employes WHERE matricule = ?;";
+    execute($connexion, $sql, array($id));
     disconnect($connexion);
   }
 }

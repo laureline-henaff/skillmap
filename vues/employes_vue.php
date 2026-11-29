@@ -44,7 +44,7 @@ if(isset($_SESSION['employes'])){
     echo "<form class='' action='index.php' method='post'>";
     echo "<input type='hidden' name='controleur' value='employes'>";
     echo "<input type='hidden' name='action' value='delete'>";
-    echo "<input type='hidden' name='id' value=".$e->matricule.">";
+    echo "<input type='hidden' name='id' value='".$e->matricule."'>";
     echo "<input type='submit' value='Supprimer'>";
     echo "</form>";
     echo "</td></tr>";
@@ -60,7 +60,8 @@ if(isset($_SESSION['employes'])){
   Nom : <input type='text' name='nom'>
   &nbsp; &nbsp; &nbsp;
   Prénom : <input type='text' name='prenom'>
-  <input type='hidden' name='id' value='create'>
+  <input type='hidden' name='controleur' value='employes'>
+  <input type='hidden' name='action' value='create'>
   <input type='submit' value='Ajouter'>
 </form>
 </html>

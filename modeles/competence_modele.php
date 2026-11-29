@@ -33,8 +33,8 @@ class Competence{
 
     include_once('utils.php');
     $connexion = connect();
-    $sql = "SELECT * FROM competences WHERE codeC=".$id.";";
-    $result = query($connexion, $sql);
+    $sql = "SELECT * FROM competences WHERE codeC = ?;";
+    $result = query($connexion, $sql, array($id));
 
     foreach($result as $c){
       $list[] = new Competence($c['codeC'], $c['nomC']);
@@ -45,11 +45,11 @@ class Competence{
   }
 
   // Créer une compétence
-  public function create($codeC, $nomC){
+  public static function create($codeC, $nomC){
     include_once('utils.php');
     $connexion = connect();
-    $sql = "insert into competences (codeC, nomC) values ('".$codeC."','".$nomC."');";
-    execute($connexion, $sql);
+    $sql = "INSERT INTO competences (codeC, nomC) VALUES (?, ?);";
+    execute($connexion, $sql, array($codeC, $nomC));
     disconnect($connexion);
   }
 
@@ -59,12 +59,12 @@ class Competence{
     $connexion = connect();
 
     // ATTENTION : il faudrait rajouter la gestion de l'intégrité !
-    $sql = "DELETE FROM avoir WHERE codeC=".$id.";";
-    execute($connexion, $sql);
+    $sql = "DELETE FROM avoir WHERE codeC = ?;";
+    execute($connexion, $sql, array($id));
 
     // Effacer une compétence
-    $sql = "DELETE FROM competences WHERE codeC=".$id.";";
-    execute($connexion, $sql);
+    $sql = "DELETE FROM competences WHERE codeC = ?;";
+    execute($connexion, $sql, array($id));
     disconnect($connexion);
   }
 }

@@ -14,9 +14,9 @@ class CompetencesControleur{
     require_once('vues/competences_vue.php');
   }
 
-  // Fonction de création d'un employé
+  // Fonction de création d'une compétence
   public function create(){
-    // Récupérer le nom et le prenom du nouvel employé
+    // Récupérer le code et le nom de la nouvelle compétence
     if(isset($_POST['code']) && isset($_POST['nom'])
       && $_POST['code'] != null && $_POST['nom'] != null){
       $codeC = $_POST['code'];
@@ -24,7 +24,7 @@ class CompetencesControleur{
 
       // Utiliser le modèle pour insérer dans la BDD
       require_once('modeles/competence_modele.php');
-      Competence::create($code, $nom);
+      Competence::create($codeC, $nomC);
       $this->show();
     }
     else{
@@ -34,7 +34,7 @@ class CompetencesControleur{
     }
   }
 
-  // Fonction de suppression d'un employé
+  // Fonction de suppression d'une compétence
   public function delete(){
     if(isset($_POST['id']) && $_POST['id'] != null){
       $id = $_POST['id'];
