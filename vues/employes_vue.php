@@ -35,16 +35,16 @@ if(isset($_SESSION['employes'])){
   echo '<table>';
   echo '<tr><th>Matricule</th><th>Nom</th><th>Prénom</th></tr>';
   foreach($employes as $e){
-    echo "<tr><td>".$e->matricule."</td>";
-    echo "<td>".$e->nom."</td>";
-    echo "<td>".$e->prenom."</td>";
+    echo "<tr><td>".htmlspecialchars($e->matricule, ENT_QUOTES, 'UTF-8')."</td>";
+    echo "<td>".htmlspecialchars($e->nom, ENT_QUOTES, 'UTF-8')."</td>";
+    echo "<td>".htmlspecialchars($e->prenom, ENT_QUOTES, 'UTF-8')."</td>";
 
     // Pour effacer un employé
     echo "<td>";
     echo "<form class='' action='index.php' method='post'>";
     echo "<input type='hidden' name='controleur' value='employes'>";
     echo "<input type='hidden' name='action' value='delete'>";
-    echo "<input type='hidden' name='id' value='".$e->matricule."'>";
+    echo "<input type='hidden' name='id' value='".htmlspecialchars($e->matricule, ENT_QUOTES, 'UTF-8')."'>";
     echo "<input type='submit' value='Supprimer'>";
     echo "</form>";
     echo "</td></tr>";

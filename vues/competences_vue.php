@@ -35,15 +35,15 @@ if(isset($_SESSION['competences'])){
   echo '<table>';
   echo '<tr><th>Code</th><th>Nom</th></tr>';
   foreach($competences as $c){
-    echo "<tr><td>".$c->codeC."</td>";
-    echo "<td>".$c->nomC."</td>";
+    echo "<tr><td>".htmlspecialchars($c->codeC, ENT_QUOTES, 'UTF-8')."</td>";
+    echo "<td>".htmlspecialchars($c->nomC, ENT_QUOTES, 'UTF-8')."</td>";
 
     // Pour effacer une compétence
     echo "<td>";
     echo "<form class='' action='index.php' method='post'>";
     echo "<input type='hidden' name='controleur' value='competences'>";
     echo "<input type='hidden' name='action' value='delete'>";
-    echo "<input type='hidden' name='id' value='".$c->codeC."'>";
+    echo "<input type='hidden' name='id' value='".htmlspecialchars($c->codeC, ENT_QUOTES, 'UTF-8')."'>";
     echo "<input type='submit' value='Supprimer'>";
     echo "</form>";
     echo "</td></tr>";
