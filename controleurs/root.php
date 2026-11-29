@@ -44,7 +44,7 @@ class Route{
       }
       else {
         // Erreur sur l'action
-        $_SESSION['msg'] = "Contrôleur : ".$action." non valide.";
+        $_SESSION['msg'] = "Action : ".$action." non valide.";
         Route::call('demarrage', 'erreur');
       }
     }

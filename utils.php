@@ -25,19 +25,26 @@
   }
 
   // Requête sans résultat
-  function execute($connexion, $sql){
-    $connexion->exec($sql);
+  function execute($connexion, $sql, $params = array()){
+    try{
+      // Requête préparée : les valeurs sont passées à part (protection contre l'injection SQL)
+      $statement = $connexion->prepare($sql);
+      $statement->execute($params);
+    }
+    catch (PDOException $e){
+      echo "Echec de requête ".$e->getMessage();
+    }
   }
 
   // Requête avec résultat
-  function query($connexion, $sql){
+  function query($connexion, $sql, $params = array()){
     $result = null;
     try{
       // Protection contre l'injection SQL
       $statement = $connexion->prepare($sql);
 
       // Executer la requête
-      $statement->execute();
+      $statement->execute($params);
 
       // Récupération du résultat
       $result = $statement->fetchAll();
