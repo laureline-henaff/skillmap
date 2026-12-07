@@ -3,49 +3,36 @@
   unset($_POST);
   unset($_SESSION);
 ?>
-<head>
-  <style>
-    body, table, th, td{
-      text-align: center;
-    }
+<section class="hero">
+  <span class="eyebrow">Bienvenue</span>
+  <h1 class="page-title">Choisissez une action</h1>
+  <p class="page-subtitle">Gérez les employés de l'entreprise et les compétences qu'ils maîtrisent.</p>
+</section>
 
-   table{
-      display: flex;
-      justify-content: center;
-      padding-top: 1.5rem;
-    }
-
-    body{
-      text-align: center;
-      padding-top: 1.5rem;
-    }
-
-    .employes, .competences{
-      padding-top: 1.5rem;
-    }
-
-    a{
-      text-decoration: none;
-    }
-  </style>
-</head>
-<h1 style="font-weight: normal;">Choisissez une action</h1>
 <!--
     Toutes les fonctions seront comme ci-après
     On passera toujours par index.php
   -->
+<div class="tiles">
+  <form class="tile-form" action="index.php" method="post">
+    <input type="hidden" name="controleur" value="employes">
+    <input type="hidden" name="action" value="show">
+    <button type="submit" class="tile">
+      <span class="tile-icon"><?php echo icone('employes'); ?></span>
+      <span class="tile-title">Employés</span>
+      <span class="tile-text">Voir tous les employés, en ajouter ou en supprimer.</span>
+      <span class="tile-link">Voir tous les employés →</span>
+    </button>
+  </form>
 
-<form class="employes" action="index.php" method="post">
-  Voir tous les employés
-  <input type="hidden" name="controleur" value="employes">
-  <input type="hidden" name="action" value="show">
-  <input type="submit" value="Go">
-</form>
-<br>
-<br>
-<form class="competences" action="index.php" method="post">
-  Voir toutes les compétences
-  <input type="hidden" name="controleur" value="competences">
-  <input type="hidden" name="action" value="show">
-  <input type="submit" value="Go">
-</form>
+  <form class="tile-form" action="index.php" method="post">
+    <input type="hidden" name="controleur" value="competences">
+    <input type="hidden" name="action" value="show">
+    <button type="submit" class="tile">
+      <span class="tile-icon"><?php echo icone('competences'); ?></span>
+      <span class="tile-title">Compétences</span>
+      <span class="tile-text">Voir toutes les compétences, en ajouter ou en supprimer.</span>
+      <span class="tile-link">Voir toutes les compétences →</span>
+    </button>
+  </form>
+</div>

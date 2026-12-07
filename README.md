@@ -11,6 +11,7 @@ _Projet de TP par Laureline_
 - Afficher la liste des compétences (code, nom)
 - Ajouter ou supprimer une compétence
 - Page d'erreur quand un contrôleur ou une action n'existe pas
+- Interface soignée : barre de navigation, cartes, tableaux, confirmation avant suppression, affichage adapté aux téléphones
 
 ## Architecture
 
@@ -18,7 +19,9 @@ Toutes les requêtes passent par `index.php`. Le contrôleur et l'action à appe
 
 ```
 index.php                 Point d'entrée (démarre la session)
-layout.php                Gabarit HTML commun, lance le routage
+layout.php                Gabarit HTML commun (barre de navigation), lance le routage
+style.css                 Feuille de style de l'interface
+SimpleHandmade.otf / .ttf Police manuscrite des titres et du logo
 utils.php                 Connexion PDO et fonctions d'accès à la base
 controleurs/
   root.php                Routeur (registre des contrôleurs et actions)
@@ -29,6 +32,7 @@ modeles/
   employe_modele.php      Classe Employe (table employes)
   competence_modele.php   Classe Competence (table competences)
 vues/
+  outils_vue.php          Fonctions d'affichage partagées (icônes, échappement, menu)
   accueil_vue.php
   employes_vue.php
   competences_vue.php
