@@ -1,0 +1,255 @@
+# Bot de gestion des migrations de la base MySQL de skillmap.
+#
+# À chaque pull request qui touche aux migrations (ou à leur outillage), il :
+#   1. vérifie la syntaxe des fichiers PHP ;
+#   2. refuse qu'une migration déjà présente sur la branche cible soit
+#      modifiée, renommée ou supprimée, et que les nouvelles migrations aient
+#      un numéro inférieur ou égal à la dernière de la branche cible ;
+#   3. applique toutes les migrations sur une base MySQL vierge, puis relance
+#      pour vérifier que rien n'est appliqué deux fois ;
+#   4. simule la mise à jour d'une base existante : migrations de la branche
+#      cible d'abord, puis celles de la pull request ;
+#   5. publie (et met à jour) un commentaire récapitulatif avec le schéma obtenu.
+#
+# Sur main, il rejoue les vérifications 1 et 3 après chaque fusion.
+
+name: Bot migrations
+
+on:
+  pull_request:
+    paths:
+      - "migrations/**"
+      - "migrer.php"
+      - "utils.php"
+      - ".github/workflows/migrations.yml"
+  push:
+    branches: [main]
+    paths:
+      - "migrations/**"
+      - "migrer.php"
+      - "utils.php"
+      - ".github/workflows/migrations.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrations:
+    name: Vérifier les migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: root
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Installer PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql
+          coverage: none
+
+      - name: Préparer les rapports
+        run: |
+          echo "RAPPORTS=$RUNNER_TEMP/rapports" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/rapports"
+
+      - name: Syntaxe PHP
+        id: syntaxe
+        run: |
+          statut=0
+          while IFS= read -r -d '' fichier; do
+            php -l "$fichier" >/dev/null 2>"$RUNNER_TEMP/lint.err" || { cat "$RUNNER_TEMP/lint.err"; statut=1; }
+          done < <(find . -name '*.php' -not -path './.git/*' -print0 | sort -z) > "$RAPPORTS/syntaxe.log"
+          [ "$statut" -eq 0 ] && echo "Aucune erreur de syntaxe." >> "$RAPPORTS/syntaxe.log"
+          cat "$RAPPORTS/syntaxe.log"
+          exit "$statut"
+
+      - name: Migrations existantes intactes et numérotation
+        id: immuables
+        if: github.event_name == 'pull_request'
+        run: |
+          set -o pipefail
+          {
+            # Sur une pull request, HEAD est la fusion de la PR dans la branche cible :
+            # HEAD^1 est l'état actuel de la branche cible.
+            echo "Comparaison avec la branche cible ($GITHUB_BASE_REF, $(git rev-parse --short HEAD^1))"
+            statut=0
+
+            modifiees=$(git diff --name-status --diff-filter=MDR HEAD^1 HEAD -- migrations/)
+            if [ -n "$modifiees" ]; then
+              echo "Migrations déjà présentes sur $GITHUB_BASE_REF modifiées, renommées ou supprimées :"
+              echo "$modifiees"
+              echo "→ Une migration fusionnée ne doit plus changer : ajoutez une nouvelle migration à la place."
+              while read -r _ fichier _; do
+                echo "::error file=$fichier::Migration existante modifiée : créez une nouvelle migration (php migrer.php creer <description>)."
+              done <<< "$modifiees"
+              statut=1
+            fi
+
+            dernier=$(git ls-tree --name-only HEAD^1 migrations/ 2>/dev/null \
+              | sed -n 's#^migrations/\([0-9]\{3\}\)_.*\.sql$#\1#p' | sort | tail -n1)
+            dernier=${dernier:-000}
+            for fichier in $(git diff --name-only --diff-filter=A HEAD^1 HEAD -- migrations/); do
+              numero=$(basename "$fichier" | cut -c1-3)
+              if [[ "$numero" =~ ^[0-9]{3}$ ]] && [ "$((10#$numero))" -le "$((10#$dernier))" ]; then
+                echo "Nouvelle migration $fichier : son numéro doit être supérieur à $dernier (dernière migration de $GITHUB_BASE_REF)."
+                echo "::error file=$fichier::Numéro $numero déjà dépassé sur $GITHUB_BASE_REF (dernier : $dernier) : renumérotez cette migration."
+                statut=1
+              else
+                echo "Nouvelle migration : $fichier"
+              fi
+            done
+
+            [ "$statut" -eq 0 ] && echo "OK"
+            exit "$statut"
+          } 2>&1 | tee "$RAPPORTS/immuables.log"
+
+      - name: Appliquer sur une base vierge
+        id: vierge
+        env:
+          DB_NAME: skillmap_vierge
+        run: |
+          set -o pipefail
+          {
+            php migrer.php migrer
+            echo
+            echo "Deuxième passage (rien ne doit être réappliqué) :"
+            php migrer.php migrer
+            echo
+            php migrer.php verifier
+          } 2>&1 | tee "$RAPPORTS/vierge.log"
+
+      - name: Mettre à jour une base existante
+        id: montee
+        if: github.event_name == 'pull_request'
+        run: |
+          set -o pipefail
+          {
+            git worktree add --detach "$RUNNER_TEMP/cible" HEAD^1 >/dev/null 2>&1
+            if [ ! -f "$RUNNER_TEMP/cible/migrer.php" ]; then
+              echo "La branche cible n'a pas encore de gestionnaire de migrations : étape ignorée."
+              exit 0
+            fi
+            echo "1) Migrations de $GITHUB_BASE_REF :"
+            DB_NAME=skillmap_montee php "$RUNNER_TEMP/cible/migrer.php" migrer
+            echo
+            echo "2) Migrations de la pull request :"
+            DB_NAME=skillmap_montee php migrer.php migrer
+            echo
+            DB_NAME=skillmap_montee php migrer.php verifier
+          } 2>&1 | tee "$RAPPORTS/montee.log"
+
+      - name: Schéma obtenu
+        if: always() && steps.vierge.outcome == 'success'
+        run: |
+          mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
+            --no-data --no-tablespaces --skip-comments --skip-add-drop-table --skip-set-charset skillmap_vierge 2>/dev/null \
+            | grep -v '^/\*M\?!' | sed '/^$/N;/^\n$/D' > "$RAPPORTS/schema.sql" \
+            || echo "(mysqldump indisponible)" > "$RAPPORTS/schema.sql"
+
+      - name: Rapport
+        if: always()
+        id: rapport
+        env:
+          SYNTAXE: ${{ steps.syntaxe.outcome }}
+          IMMUABLES: ${{ steps.immuables.outcome }}
+          VIERGE: ${{ steps.vierge.outcome }}
+          MONTEE: ${{ steps.montee.outcome }}
+        run: |
+          icone() {
+            case "$1" in
+              success) echo "✅" ;;
+              failure) echo "❌" ;;
+              *)       echo "⏭️" ;;
+            esac
+          }
+          section() {
+            local titre="$1" resultat="$2" log="$RAPPORTS/$3"
+            echo "<details$( [ "$resultat" = failure ] && echo ' open')><summary>$(icone "$resultat") $titre</summary>"
+            echo
+            echo '```'
+            if [ -s "$log" ]; then cat "$log"; else echo "(aucune sortie)"; fi
+            echo '```'
+            echo "</details>"
+            echo
+          }
+          {
+            echo "<!-- bot-migrations -->"
+            echo "## 🗄️ Bot migrations"
+            echo
+            if [[ " $SYNTAXE $IMMUABLES $VIERGE $MONTEE " == *" failure "* ]]; then
+              echo "**Des vérifications ont échoué** : corrigez les points marqués ❌ avant de fusionner."
+            else
+              echo "Toutes les vérifications sont passées : les migrations peuvent être fusionnées."
+            fi
+            echo
+            section "Syntaxe PHP" "$SYNTAXE" syntaxe.log
+            section "Migrations existantes intactes et numérotation" "$IMMUABLES" immuables.log
+            section "Application sur une base vierge" "$VIERGE" vierge.log
+            section "Mise à jour d'une base existante" "$MONTEE" montee.log
+            if [ -s "$RAPPORTS/schema.sql" ]; then
+              echo "<details><summary>📐 Schéma obtenu</summary>"
+              echo
+              echo '```sql'
+              cat "$RAPPORTS/schema.sql"
+              echo '```'
+              echo "</details>"
+            fi
+            echo
+            echo "<sub>Mis à jour pour ${GITHUB_SHA::7} · [détails](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})</sub>"
+          } > "$RAPPORTS/rapport.md"
+          cat "$RAPPORTS/rapport.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commenter la pull request
+        # Les pull requests venant d'un fork n'ont pas le droit d'écrire de commentaire :
+        # le rapport reste alors visible dans le résumé de l'exécution.
+        if: >-
+          always() && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const corps = fs.readFileSync(path.join(process.env.RAPPORTS, 'rapport.md'), 'utf8');
+            const marqueur = '<!-- bot-migrations -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const commentaires = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existant = commentaires.find(c => c.user.type === 'Bot' && c.body.includes(marqueur));
+            if (existant) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existant.id, body: corps });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body: corps });
+            }

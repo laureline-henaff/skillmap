@@ -1,0 +1,11 @@
+# Mises à jour automatiques des dépendances.
+# skillmap n'a pas de dépendance PHP (pas de Composer) : seules les actions
+# GitHub utilisées par les workflows sont à suivre.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"

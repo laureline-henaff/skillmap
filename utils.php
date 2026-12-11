@@ -1,16 +1,34 @@
 <?php
+  // Données de connexion : lues dans les variables d'environnement
+  // (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD), sinon valeurs par défaut
+  function configBdd(){
+    $valeur = function($nom, $defaut){
+      $v = getenv($nom);
+      return ($v === false || $v === '') ? $defaut : $v;
+    };
+    return array(
+      'serveur'     => $valeur('DB_HOST', 'localhost'),
+      'port'        => $valeur('DB_PORT', '3306'),
+      'bdd'         => $valeur('DB_NAME', 'coursphp'),
+      'identifiant' => $valeur('DB_USER', 'root'),
+      'password'    => $valeur('DB_PASSWORD', 'root'),
+    );
+  }
+
+  // Chaîne de connexion PDO (DSN) pour MySQL
+  function dsnBdd($config){
+    return "mysql:host=".$config['serveur'].";port=".$config['port']
+          .";dbname=".$config['bdd'].";charset=utf8mb4";
+  }
+
   // Connexion en PDO
   function connect(){
-    // Données de connexion
-    $identifiant = "root";
-    $password = "root";
-    $serveur = "localhost";
-    $bdd = "coursphp";
+    $config = configBdd();
 
     // Connexion
     $connexion = null;
     try{
-      $connexion = new PDO("mysql:host=".$serveur.";dbname=".$bdd, $identifiant, $password);
+      $connexion = new PDO(dsnBdd($config), $config['identifiant'], $config['password']);
       $connexion->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     }
     catch(PDOException $e){
