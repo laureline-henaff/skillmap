@@ -1,17 +1,30 @@
-# Bot de gestion des migrations de la base MySQL de skillmap.
+# Bot de gestion des migrations de skillmap : migrations de schéma et
+# migrations de version du serveur MySQL.
 #
-# À chaque pull request qui touche aux migrations (ou à leur outillage), il :
-#   1. vérifie la syntaxe des fichiers PHP ;
-#   2. refuse qu'une migration déjà présente sur la branche cible soit
-#      modifiée, renommée ou supprimée, et que les nouvelles migrations aient
-#      un numéro inférieur ou égal à la dernière de la branche cible ;
-#   3. applique toutes les migrations sur une base MySQL vierge, puis relance
-#      pour vérifier que rien n'est appliqué deux fois ;
-#   4. simule la mise à jour d'une base existante : migrations de la branche
-#      cible d'abord, puis celles de la pull request ;
-#   5. publie (et met à jour) un commentaire récapitulatif avec le schéma obtenu.
+# Contrôles (sans base) :
+#   - syntaxe de tous les fichiers PHP ;
+#   - sur une pull request, aucune migration déjà présente sur la branche cible
+#     n'est modifiée, renommée ou supprimée, et les nouvelles ont un numéro
+#     supérieur à la dernière de la branche cible.
 #
-# Sur main, il rejoue les vérifications 1 et 3 après chaque fusion.
+# Migrations de schéma, sur chaque version de MySQL suivie (matrice) :
+#   - application de toutes les migrations sur une base vierge, puis second
+#     passage pour vérifier que rien n'est rejoué ;
+#   - sur une pull request, mise à jour d'une base existante : migrations de
+#     la branche cible d'abord, puis celles de la pull request.
+#
+# Migration de version de MySQL (version actuelle → version cible) :
+#   - base de départ sur la version actuelle, avec des données de test ;
+#   - analyse de compatibilité par MySQL Shell (util.checkForServerUpgrade) ;
+#   - arrêt propre, redémarrage des mêmes fichiers de données sur la version
+#     cible (montée de version en place), puis vérification des migrations,
+#     des données et de l'accès par l'application.
+#
+# Un rapport récapitulatif est publié en commentaire de la pull request (mis à
+# jour à chaque commit) et dans le résumé de chaque exécution.
+#
+# Pour changer de version de MySQL : modifier MYSQL_ACTUELLE / MYSQL_CIBLE
+# ci-dessous ET la liste de la matrice du job « schema ».
 
 name: Bot migrations
 
@@ -22,6 +35,7 @@ on:
       - "migrer.php"
       - "utils.php"
       - ".github/workflows/migrations.yml"
+      - ".github/bot-migrations/**"
   push:
     branches: [main]
     paths:
@@ -29,6 +43,11 @@ on:
       - "migrer.php"
       - "utils.php"
       - ".github/workflows/migrations.yml"
+      - ".github/bot-migrations/**"
+  schedule:
+    # Chaque lundi : les images mysql:X.Y suivent les versions correctives,
+    # ce passage vérifie que les migrations fonctionnent toujours avec elles.
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -38,34 +57,21 @@ concurrency:
   group: migrations-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Version de MySQL utilisée aujourd'hui (LTS) et version visée (LTS suivante)
+  MYSQL_ACTUELLE: "8.4"
+  MYSQL_CIBLE: "9.7"
+  PHP_VERSION: "8.3"
+  DB_HOST: 127.0.0.1
+  DB_PORT: "3306"
+  DB_USER: root
+  DB_PASSWORD: root
+
 jobs:
-  migrations:
-    name: Vérifier les migrations
+  controles:
+    name: Contrôles
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      pull-requests: write
-
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-
-    env:
-      DB_HOST: 127.0.0.1
-      DB_PORT: "3306"
-      DB_USER: root
-      DB_PASSWORD: root
-
+    timeout-minutes: 10
     steps:
       - name: Récupérer le code
         uses: actions/checkout@v7
@@ -75,8 +81,7 @@ jobs:
       - name: Installer PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: "8.3"
-          extensions: pdo_mysql
+          php-version: ${{ env.PHP_VERSION }}
           coverage: none
 
       - name: Préparer les rapports
@@ -135,13 +140,72 @@ jobs:
             exit "$statut"
           } 2>&1 | tee "$RAPPORTS/immuables.log"
 
+      - name: Rédiger le rapport
+        if: always()
+        run: |
+          source .github/bot-migrations/outils.sh
+          section 10-syntaxe "Syntaxe PHP" "${{ steps.syntaxe.outcome }}" "$RAPPORTS/syntaxe.log"
+          section 11-immuables "Migrations existantes intactes et numérotation" "${{ steps.immuables.outcome }}" "$RAPPORTS/immuables.log"
+
+      - name: Transmettre le rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-controles
+          path: ${{ runner.temp }}/rapports/*.md
+          retention-days: 7
+
+  schema:
+    name: Migrations · MySQL ${{ matrix.mysql }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Versions de MySQL suivies : la version actuelle et la version cible
+        mysql: ["8.4", "9.7"]
+
+    services:
+      mysql:
+        image: mysql:${{ matrix.mysql }}
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Installer PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_mysql
+          coverage: none
+
+      - name: Préparer les rapports
+        run: |
+          echo "RAPPORTS=$RUNNER_TEMP/rapports" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/rapports"
+
       - name: Appliquer sur une base vierge
         id: vierge
         env:
           DB_NAME: skillmap_vierge
         run: |
           set -o pipefail
+          source .github/bot-migrations/outils.sh
           {
+            echo "Serveur : MySQL $(sql ${{ job.services.mysql.id }} -e 'SELECT VERSION()')"
+            echo
             php migrer.php migrer
             echo
             echo "Deuxième passage (rien ne doit être réappliqué) :"
@@ -151,7 +215,7 @@ jobs:
           } 2>&1 | tee "$RAPPORTS/vierge.log"
 
       - name: Mettre à jour une base existante
-        id: montee
+        id: existante
         if: github.event_name == 'pull_request'
         run: |
           set -o pipefail
@@ -162,87 +226,242 @@ jobs:
               exit 0
             fi
             echo "1) Migrations de $GITHUB_BASE_REF :"
-            DB_NAME=skillmap_montee php "$RUNNER_TEMP/cible/migrer.php" migrer
+            DB_NAME=skillmap_existante php "$RUNNER_TEMP/cible/migrer.php" migrer
             echo
             echo "2) Migrations de la pull request :"
-            DB_NAME=skillmap_montee php migrer.php migrer
+            DB_NAME=skillmap_existante php migrer.php migrer
             echo
-            DB_NAME=skillmap_montee php migrer.php verifier
-          } 2>&1 | tee "$RAPPORTS/montee.log"
+            DB_NAME=skillmap_existante php migrer.php verifier
+          } 2>&1 | tee "$RAPPORTS/existante.log"
 
       - name: Schéma obtenu
-        if: always() && steps.vierge.outcome == 'success'
+        if: always() && steps.vierge.outcome == 'success' && matrix.mysql == env.MYSQL_ACTUELLE
         run: |
-          mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
-            --no-data --no-tablespaces --skip-comments --skip-add-drop-table --skip-set-charset skillmap_vierge 2>/dev/null \
-            | grep -v '^/\*M\?!' | sed '/^$/N;/^\n$/D' > "$RAPPORTS/schema.sql" \
-            || echo "(mysqldump indisponible)" > "$RAPPORTS/schema.sql"
-
-      - name: Rapport
-        if: always()
-        id: rapport
-        env:
-          SYNTAXE: ${{ steps.syntaxe.outcome }}
-          IMMUABLES: ${{ steps.immuables.outcome }}
-          VIERGE: ${{ steps.vierge.outcome }}
-          MONTEE: ${{ steps.montee.outcome }}
-        run: |
-          icone() {
-            case "$1" in
-              success) echo "✅" ;;
-              failure) echo "❌" ;;
-              *)       echo "⏭️" ;;
-            esac
-          }
-          section() {
-            local titre="$1" resultat="$2" log="$RAPPORTS/$3"
-            echo "<details$( [ "$resultat" = failure ] && echo ' open')><summary>$(icone "$resultat") $titre</summary>"
-            echo
-            echo '```'
-            if [ -s "$log" ]; then cat "$log"; else echo "(aucune sortie)"; fi
-            echo '```'
-            echo "</details>"
-            echo
-          }
-          {
-            echo "<!-- bot-migrations -->"
-            echo "## 🗄️ Bot migrations"
-            echo
-            if [[ " $SYNTAXE $IMMUABLES $VIERGE $MONTEE " == *" failure "* ]]; then
-              echo "**Des vérifications ont échoué** : corrigez les points marqués ❌ avant de fusionner."
-            else
-              echo "Toutes les vérifications sont passées : les migrations peuvent être fusionnées."
-            fi
-            echo
-            section "Syntaxe PHP" "$SYNTAXE" syntaxe.log
-            section "Migrations existantes intactes et numérotation" "$IMMUABLES" immuables.log
-            section "Application sur une base vierge" "$VIERGE" vierge.log
-            section "Mise à jour d'une base existante" "$MONTEE" montee.log
-            if [ -s "$RAPPORTS/schema.sql" ]; then
-              echo "<details><summary>📐 Schéma obtenu</summary>"
+          docker exec ${{ job.services.mysql.id }} \
+            mysqldump -u"$DB_USER" -p"$DB_PASSWORD" --no-data --no-tablespaces --skip-comments \
+              --skip-add-drop-table --skip-set-charset skillmap_vierge 2>/dev/null \
+            | grep -v '^/\*M\?!' | sed '/^$/N;/^\n$/D' > "$RAPPORTS/schema.sql" || true
+          if [ -s "$RAPPORTS/schema.sql" ]; then
+            {
+              echo "<details><summary>📐 Schéma obtenu (MySQL ${{ matrix.mysql }})</summary>"
               echo
               echo '```sql'
               cat "$RAPPORTS/schema.sql"
               echo '```'
               echo "</details>"
+              echo
+            } > "$RAPPORTS/90-schema.md"
+          fi
+
+      - name: Rédiger le rapport
+        if: always()
+        run: |
+          source .github/bot-migrations/outils.sh
+          section "20-mysql-${{ matrix.mysql }}-1" "MySQL ${{ matrix.mysql }} · application sur une base vierge" "${{ steps.vierge.outcome }}" "$RAPPORTS/vierge.log"
+          section "20-mysql-${{ matrix.mysql }}-2" "MySQL ${{ matrix.mysql }} · mise à jour d'une base existante" "${{ steps.existante.outcome }}" "$RAPPORTS/existante.log"
+
+      - name: Transmettre le rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-mysql-${{ matrix.mysql }}
+          path: ${{ runner.temp }}/rapports/*.md
+          retention-days: 7
+
+  version-mysql:
+    name: Montée de version MySQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DB_NAME: skillmap
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      - name: Installer PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_mysql
+          coverage: none
+
+      - name: Préparer les rapports et les images
+        run: |
+          echo "RAPPORTS=$RUNNER_TEMP/rapports" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/rapports"
+          docker pull -q "mysql:$MYSQL_ACTUELLE" &
+          docker pull -q "mysql:$MYSQL_CIBLE" &
+          wait
+
+      - name: Base de départ sur MySQL ${{ env.MYSQL_ACTUELLE }}
+        id: depart
+        run: |
+          set -o pipefail
+          source .github/bot-migrations/outils.sh
+          {
+            docker volume create donnees-mysql >/dev/null
+            docker run -d --name mysql-depart -e MYSQL_ROOT_PASSWORD="$DB_PASSWORD" -p 3306:3306 \
+              -v donnees-mysql:/var/lib/mysql "mysql:$MYSQL_ACTUELLE" >/dev/null
+            attendre_mysql mysql-depart
+            echo "Serveur de départ : MySQL $(sql mysql-depart -e 'SELECT VERSION()')"
+            echo
+            php migrer.php migrer
+            echo
+            sql mysql-depart "$DB_NAME" < .github/bot-migrations/donnees-test.sql
+            contenu_base mysql-depart > "$RUNNER_TEMP/avant.tsv"
+            echo "Données de test chargées : $(wc -l < "$RUNNER_TEMP/avant.tsv") lignes."
+          } 2>&1 | tee "$RAPPORTS/depart.log"
+
+      - name: Compatibilité avec MySQL ${{ env.MYSQL_CIBLE }} (MySQL Shell)
+        id: compatibilite
+        run: |
+          set -o pipefail
+          {
+            if ! docker run --rm --entrypoint sh "mysql:$MYSQL_CIBLE" -c 'command -v mysqlsh' >/dev/null 2>&1; then
+              echo "MySQL Shell n'est pas fourni dans l'image mysql:$MYSQL_CIBLE : analyse sautée."
+              echo "::warning::MySQL Shell absent de mysql:$MYSQL_CIBLE, l'analyse de compatibilité n'a pas été faite."
+              exit 0
+            fi
+            echo "util.checkForServerUpgrade() de MySQL Shell (image mysql:$MYSQL_CIBLE) sur la base de départ :"
+            echo
+            docker run --rm --network host --entrypoint mysqlsh "mysql:$MYSQL_CIBLE" \
+              --uri "$DB_USER:$DB_PASSWORD@$DB_HOST:$DB_PORT" \
+              -- util check-for-server-upgrade --output-format=JSON \
+              > "$RUNNER_TEMP/compatibilite.json" 2> "$RUNNER_TEMP/compatibilite.err" || true
+            json=$(sed -n '/^{/,$p' "$RUNNER_TEMP/compatibilite.json")
+            if ! jq -e . >/dev/null 2>&1 <<< "$json"; then
+              echo "Réponse de MySQL Shell illisible :"
+              cat "$RUNNER_TEMP/compatibilite.json" "$RUNNER_TEMP/compatibilite.err"
+              exit 1
+            fi
+            jq -r '"MySQL \(.serverVersion) → \(.targetVersion)",
+                   "Erreurs : \(.errorCount) · avertissements : \(.warningCount) · notes : \(.noticeCount)"' <<< "$json"
+            jq -r '.checksPerformed[]? | select((.detectedProblems // []) | length > 0)
+                   | "", "[\(.id)] \(.title // "")",
+                     (.detectedProblems[] | "  \(.level) : \(.dbObject // "") \(.description // "")")' <<< "$json"
+            [ "$(jq '.errorCount' <<< "$json")" -eq 0 ]
+          } 2>&1 | tee "$RAPPORTS/compatibilite.log"
+
+      - name: Montée en place vers MySQL ${{ env.MYSQL_CIBLE }}
+        id: montee
+        run: |
+          set -o pipefail
+          source .github/bot-migrations/outils.sh
+          {
+            echo "Arrêt complet de MySQL $MYSQL_ACTUELLE (innodb_fast_shutdown = 0)…"
+            sql mysql-depart -e "SET GLOBAL innodb_fast_shutdown = 0"
+            docker stop -t 300 mysql-depart >/dev/null
+            docker rm mysql-depart >/dev/null
+
+            echo "Démarrage de MySQL $MYSQL_CIBLE sur les mêmes fichiers de données…"
+            docker run -d --name mysql-cible -e MYSQL_ROOT_PASSWORD="$DB_PASSWORD" -p 3306:3306 \
+              -v donnees-mysql:/var/lib/mysql "mysql:$MYSQL_CIBLE" >/dev/null
+            attendre_mysql mysql-cible
+            echo "Serveur après montée : MySQL $(sql mysql-cible -e 'SELECT VERSION()')"
+            echo
+            echo "Journal du serveur (montée de version, avertissements, erreurs) :"
+            docker logs mysql-cible 2>&1 | grep -iE '\[(ERROR|Warning)\]|upgrad' || echo "(rien à signaler)"
+          } 2>&1 | tee "$RAPPORTS/montee.log"
+
+      - name: Vérifier la base après la montée
+        id: apres
+        run: |
+          set -o pipefail
+          source .github/bot-migrations/outils.sh
+          {
+            php migrer.php verifier
+            echo
+            php migrer.php migrer
+            echo
+            contenu_base mysql-cible > "$RUNNER_TEMP/apres.tsv"
+            if diff -u "$RUNNER_TEMP/avant.tsv" "$RUNNER_TEMP/apres.tsv"; then
+              echo "Données identiques avant et après la montée ($(wc -l < "$RUNNER_TEMP/apres.tsv") lignes)."
+            else
+              echo "Les données ont changé pendant la montée de version (différences ci-dessus)."
+              exit 1
             fi
             echo
+            # L'application lit et écrit toujours dans la base
+            # shellcheck disable=SC2016 # code PHP : les $ ne sont pas des variables shell
+            php -r '
+              require "modeles/employe_modele.php";
+              $avant = count(Employe::show());
+              Employe::create("Contrôle", "Après montée");
+              $apres = count(Employe::show());
+              echo "Application : $avant employé(s) lus, ajout ", ($apres === $avant + 1 ? "réussi" : "ÉCHOUÉ"), ".\n";
+              exit($apres === $avant + 1 ? 0 : 1);'
+          } 2>&1 | tee "$RAPPORTS/apres.log"
+
+      - name: Rédiger le rapport
+        if: always()
+        run: |
+          source .github/bot-migrations/outils.sh
+          section 30-version-1 "MySQL $MYSQL_ACTUELLE → $MYSQL_CIBLE · base de départ" "${{ steps.depart.outcome }}" "$RAPPORTS/depart.log"
+          section 30-version-2 "MySQL $MYSQL_ACTUELLE → $MYSQL_CIBLE · analyse de compatibilité" "${{ steps.compatibilite.outcome }}" "$RAPPORTS/compatibilite.log"
+          section 30-version-3 "MySQL $MYSQL_ACTUELLE → $MYSQL_CIBLE · montée en place" "${{ steps.montee.outcome }}" "$RAPPORTS/montee.log"
+          section 30-version-4 "MySQL $MYSQL_ACTUELLE → $MYSQL_CIBLE · migrations, données et application après la montée" "${{ steps.apres.outcome }}" "$RAPPORTS/apres.log"
+
+      - name: Transmettre le rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-version-mysql
+          path: ${{ runner.temp }}/rapports/*.md
+          retention-days: 7
+
+  rapport:
+    name: Rapport
+    needs: [controles, schema, version-mysql]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Rassembler les rapports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: rapport-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/rapports
+
+      - name: Rédiger le rapport
+        env:
+          RESULTATS: ${{ toJSON(needs) }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rapports" && cd "$RUNNER_TEMP/rapports"
+          {
+            echo "<!-- bot-migrations -->"
+            echo "## 🗄️ Bot migrations"
+            echo
+            if jq -e 'to_entries | any(.value.result != "success")' <<< "$RESULTATS" >/dev/null; then
+              echo "**Des vérifications ont échoué** : corrigez les points marqués ❌ avant de fusionner."
+            else
+              echo "Toutes les vérifications sont passées : schéma sur MySQL $MYSQL_ACTUELLE et $MYSQL_CIBLE, montée de version $MYSQL_ACTUELLE → $MYSQL_CIBLE."
+            fi
+            echo
+            shopt -s nullglob
+            fichiers=(*.md)
+            if [ ${#fichiers[@]} -gt 0 ]; then
+              printf '%s\n' "${fichiers[@]}" | sort -V | while read -r fichier; do cat "$fichier"; done
+            fi
             echo "<sub>Mis à jour pour ${GITHUB_SHA::7} · [détails](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})</sub>"
-          } > "$RAPPORTS/rapport.md"
-          cat "$RAPPORTS/rapport.md" >> "$GITHUB_STEP_SUMMARY"
+          } > "$RUNNER_TEMP/rapport.md"
+          cat "$RUNNER_TEMP/rapport.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commenter la pull request
         # Les pull requests venant d'un fork n'ont pas le droit d'écrire de commentaire :
         # le rapport reste alors visible dans le résumé de l'exécution.
         if: >-
-          always() && github.event_name == 'pull_request'
+          github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const corps = fs.readFileSync(path.join(process.env.RAPPORTS, 'rapport.md'), 'utf8');
+            const corps = fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'rapport.md'), 'utf8');
             const marqueur = '<!-- bot-migrations -->';
             const { owner, repo } = context.repo;
             const issue_number = context.issue.number;
@@ -253,3 +472,13 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body: corps });
             }
+
+      - name: Résultat
+        env:
+          RESULTATS: ${{ toJSON(needs) }}
+        run: |
+          # Échoue si un des jobs a échoué, pour que le statut de la PR le reflète
+          if jq -e 'to_entries | any(.value.result != "success")' <<< "$RESULTATS" >/dev/null; then
+            jq -r 'to_entries[] | "\(.key) : \(.value.result)"' <<< "$RESULTATS"
+            exit 1
+          fi
