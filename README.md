@@ -28,7 +28,6 @@ migrations/               Migrations SQL numérotées (001_..., 002_...)
 .github/
   workflows/migrations.yml   Bot qui vérifie les migrations (schéma et version de MySQL)
   bot-migrations/            Outils et données de test du bot
-  dependabot.yml             Mises à jour automatiques des actions GitHub
 controleurs/
   root.php                Routeur (registre des contrôleurs et actions)
   demarrage_controleur.php   Accueil et erreur
@@ -103,7 +102,9 @@ Les versions de MySQL se changent en haut du workflow (`MYSQL_ACTUELLE`, `MYSQL_
 
 **Monter son propre serveur MySQL de version** : faire une sauvegarde (`mysqldump`), lancer l'analyse de compatibilité sur son serveur avec `mysqlsh root@localhost:3306 -- util check-for-server-upgrade`, corriger ce qu'elle signale (notamment les comptes encore en `mysql_native_password`, qui n'existe plus en MySQL 9), puis installer la nouvelle version et lancer `php migrer.php verifier`.
 
-Dependabot (`.github/dependabot.yml`) propose chaque semaine la mise à jour des actions utilisées par ce workflow.
+Le même workflow recherche chaque lundi les nouvelles versions majeures des actions GitHub. Il peut ouvrir une PR après les vérifications MySQL. Un lancement manuel reste en simulation tant que l’option `publier` est décochée.
+
+Pour ouvrir une PR qui modifie le workflow, le bot utilise le secret `SKILLMAP_WORKFLOWS_TOKEN`, autorisé à écrire les contenus, les pull requests et les workflows de Skillmap. Sans ce secret, il joint le fichier candidat à l’exécution.
 
 ## Lancer le projet
 
