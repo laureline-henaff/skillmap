@@ -75,6 +75,18 @@ Règles à suivre :
 
 La première migration crée les tables avec `CREATE TABLE IF NOT EXISTS` : elle peut être appliquée sans risque sur une base déjà créée à la main.
 
+### Versions testées
+
+<!-- readme-sync:start -->
+
+| Tool | Version |
+| --- | --- |
+| PHP | `8.3` |
+| MySQL (version actuelle) | `8.4` |
+| MySQL (version cible) | `9.7` |
+
+<!-- readme-sync:end -->
+
 ### Bot migrations
 
 Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur chaque pull request qui touche aux migrations ou à leur outillage, après chaque fusion sur `main`, chaque lundi (les images MySQL recevant les versions correctives) et à la demande. Il utilise des serveurs MySQL jetables.
@@ -84,16 +96,16 @@ Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur chaqu
 1. syntaxe de tous les fichiers PHP ;
 2. refus de la modification, du renommage ou de la suppression d'une migration déjà présente sur la branche cible, ainsi que d'une nouvelle migration dont le numéro n'est pas supérieur à la dernière de la branche cible.
 
-**Migrations de schéma**, sur MySQL 8.4 (version actuelle) et 9.7 (prochaine version LTS) :
+**Migrations de schéma**, sur les deux versions de MySQL du tableau ci-dessus :
 
 3. application de toutes les migrations sur une base vierge, puis une seconde fois pour s'assurer que rien n'est rejoué ;
 4. mise à jour d'une base existante (migrations de la branche cible, puis celles de la pull request).
 
-**Migration de version de MySQL** (8.4 → 9.7) :
+**Migration de version de MySQL** :
 
-5. création d'une base sur MySQL 8.4 avec les migrations et un jeu de données de test (`.github/bot-migrations/donnees-test.sql`, avec accents et emoji) ;
+5. création d'une base sur la version actuelle de MySQL avec les migrations et un jeu de données de test (`.github/bot-migrations/donnees-test.sql`, avec accents et emoji) ;
 6. analyse de compatibilité par MySQL Shell (`util.checkForServerUpgrade()`) : la montée est refusée s'il signale une erreur ;
-7. arrêt complet de MySQL 8.4 puis redémarrage des mêmes fichiers de données sur MySQL 9.7 (montée de version en place) ;
+7. arrêt complet du serveur actuel puis redémarrage des mêmes fichiers de données sur la version cible (montée de version en place) ;
 8. vérification que les migrations sont intactes, que les données sont identiques à l'octet près et que l'application lit et écrit toujours dans la base.
 
 Le bot publie ensuite un commentaire sur la pull request avec le résultat de chaque étape et le schéma obtenu, mis à jour à chaque nouveau commit (et le même rapport dans le résumé de chaque exécution).
