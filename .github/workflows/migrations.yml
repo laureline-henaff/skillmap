@@ -670,3 +670,5 @@ jobs:
           git push origin "HEAD:refs/heads/$branche"
           gh pr create --base "$BASE" --head "$branche" --title "Mettre à jour les actions GitHub de Skillmap" \
             --body-file "$dossier/actions.md" >> "$GITHUB_STEP_SUMMARY"
+
+# Test temporaire de publication automatique de Maintenance Skillmap.
