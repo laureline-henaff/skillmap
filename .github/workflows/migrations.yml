@@ -26,10 +26,7 @@
 # Pour changer de version de MySQL : modifier MYSQL_ACTUELLE / MYSQL_CIBLE
 # ci-dessous ET la liste de la matrice du job « schema ».
 # Le même workflow suit et propose les nouvelles versions des actions GitHub.
-# Il recherche aussi les vulnérabilités connues dans les actions référencées.
-# Les PR de sécurité ouvertes par Dependabot passent les mêmes contrôles.
-# Les exécutions sur la branche par défaut et les lancements manuels affichent
-# les alertes Dependabot ouvertes dans le résumé.
+# Il recherche aussi les vulnérabilités connues et propose les correctifs.
 
 name: Maintenance Skillmap
 
@@ -55,10 +52,12 @@ on:
     # Chaque lundi : les images mysql:X.Y suivent les versions correctives,
     # ce passage vérifie que les migrations fonctionnent toujours avec elles.
     - cron: "17 5 * * 1"
+    # Les autres jours, seuls l’audit et la publication des correctifs tournent.
+    - cron: "17 5 * * 0,2-6"
   workflow_dispatch:
     inputs:
       publier:
-        description: Ouvrir la PR de mise à jour des actions
+        description: Ouvrir la PR des correctifs ou des mises à jour des actions
         type: boolean
         default: false
 
@@ -81,6 +80,7 @@ env:
 
 jobs:
   controles:
+    if: github.event.schedule != '17 5 * * 0,2-6'
     name: Contrôles
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -168,6 +168,7 @@ jobs:
           retention-days: 7
 
   schema:
+    if: github.event.schedule != '17 5 * * 0,2-6'
     name: Migrations · MySQL ${{ matrix.mysql }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -281,6 +282,7 @@ jobs:
           retention-days: 7
 
   version-mysql:
+    if: github.event.schedule != '17 5 * * 0,2-6'
     name: Montée de version MySQL
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -424,7 +426,7 @@ jobs:
   rapport:
     name: Rapport
     needs: [controles, schema, version-mysql]
-    if: always()
+    if: always() && github.event.schedule != '17 5 * * 0,2-6'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -504,6 +506,8 @@ jobs:
     name: Audit des dépendances GitHub Actions
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      correctifs: ${{ steps.correctifs.outputs.disponibles }}
     steps:
       - name: Récupérer les workflows
         uses: actions/checkout@v7
@@ -542,44 +546,35 @@ jobs:
               end
           ' "$rapport" >> "$GITHUB_STEP_SUMMARY"
 
-  alertes-dependabot:
-    name: Alertes de sécurité Dependabot
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      vulnerability-alerts: read
-    steps:
-      - name: Ajouter les alertes ouvertes au résumé
-        uses: actions/github-script@v9
-        with:
-          retries: 2
-          script: |
-            const { owner, repo } = context.repo;
-            const alertes = await github.paginate('GET /repos/{owner}/{repo}/dependabot/alerts', {
-              owner, repo, state: 'open', per_page: 100,
-            });
-            if (alertes.length === 0) return;
+      - name: Préparer et vérifier les correctifs de sécurité
+        id: correctifs
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          dossier="$RUNNER_TEMP/skillmap-securite"
+          python3 .github/bot-migrations/correctifs-actions.py "$RUNNER_TEMP/audit-actions.json" \
+            "$RUNNER_TEMP/zizmor/bin/zizmor" "$dossier"
+          if [[ -s "$dossier/correctifs.patch" ]]; then
+            cat "$dossier/actions.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "disponibles=true" >> "$GITHUB_OUTPUT"
+          fi
 
-            const texte = valeur => String(valeur).replaceAll('&', '&amp;')
-              .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-            const lignes = alertes.map(alerte => {
-              const { package: paquet } = alerte.dependency;
-              const gravite = alerte.security_vulnerability.severity;
-              const version = alerte.security_vulnerability.first_patched_version?.identifier;
-              const correctif = version ? `<code>${texte(version)}</code>` : 'non indiquée';
-              const url = `${context.serverUrl}/${owner}/${repo}/security/dependabot/${alerte.number}`;
-              return `<a href="${url}">Alerte nº ${alerte.number}</a> – `
-                + `<code>${texte(paquet.name)}</code> (${texte(paquet.ecosystem)}), `
-                + `gravité ${texte(gravite)}, version corrigée ${correctif}.`;
-            });
-            await core.summary.addHeading('Alertes de sécurité Dependabot', 3).addList(lignes).write();
+      - name: Transmettre les correctifs
+        if: steps.correctifs.outputs.disponibles == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: skillmap-securite
+          path: ${{ runner.temp }}/skillmap-securite/
+          if-no-files-found: error
+          retention-days: 7
 
   veille-actions:
     name: Suivre les versions des actions GitHub
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event.schedule != '17 5 * * 0,2-6'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -623,8 +618,17 @@ jobs:
 
   proposer-actions:
     name: Ouvrir la PR des actions GitHub
-    needs: [rapport, veille-actions]
-    if: needs.veille-actions.outputs.changed == 'true' && github.ref_name == github.event.repository.default_branch && (github.event_name == 'schedule' || inputs.publier)
+    needs: [rapport, veille-actions, audit-actions]
+    if: >-
+      !cancelled()
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && (
+        (needs.audit-actions.result == 'success' && needs.audit-actions.outputs.correctifs == 'true'
+          && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.publier == true))
+        || (needs.audit-actions.outputs.correctifs != 'true' && needs.rapport.result == 'success'
+          && needs.veille-actions.result == 'success' && needs.veille-actions.outputs.changed == 'true'
+          && (github.event_name == 'schedule' || inputs.publier == true))
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -634,18 +638,24 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: skillmap-actions
+          name: ${{ needs.audit-actions.outputs.correctifs == 'true' && 'skillmap-securite' || 'skillmap-actions' }}
           path: ${{ runner.temp }}/skillmap-actions
 
       - name: Publier la mise à jour des actions
         env:
           GH_TOKEN: ${{ secrets.SKILLMAP_WORKFLOWS_TOKEN }}
           BASE: ${{ github.event.repository.default_branch }}
+          SECURITE: ${{ needs.audit-actions.outputs.correctifs }}
         run: |
+          set -o pipefail
           dossier="$RUNNER_TEMP/skillmap-actions"
           cat "$dossier/actions.md" >> "$GITHUB_STEP_SUMMARY"
           if [[ -z "$GH_TOKEN" ]]; then
             echo "SKILLMAP_WORKFLOWS_TOKEN est nécessaire pour publier la PR de workflow. Le fichier candidat est disponible dans les artefacts." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$SECURITE" == 'true' ]]; then
+              echo '::error::Le jeton de publication des correctifs de sécurité est absent.'
+              exit 1
+            fi
             exit 0
           fi
           actuelle=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)
@@ -653,20 +663,43 @@ jobs:
             echo "La branche cible a avancé depuis la préparation." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          prefixe='automation/skillmap-actions-'
+          titre='Mettre à jour les actions GitHub de Skillmap'
+          motif='^(automation/skillmap-(actions|securite)-|dependabot/)'
+          if [[ "$SECURITE" == 'true' ]]; then
+            prefixe='automation/skillmap-securite-'
+            titre='Corriger les vulnérabilités des actions GitHub de Skillmap'
+            motif='^(automation/skillmap-securite-|dependabot/github_actions/)'
+          fi
           existante=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&per_page=100" \
-            --jq '.[] | select(.head.ref | test("^(automation/skillmap-actions-|dependabot/)")) | .html_url')
+            --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\" and (.head.ref | test(\"$motif\"))) | .html_url")
           if [[ -n "$existante" ]]; then
             printf 'Une PR pour les actions est déjà ouverte :\n%s\n' "$existante" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          cp "$dossier/migrations.yml" .github/workflows/migrations.yml
-          git add .github/workflows/migrations.yml
+          if [[ "$SECURITE" == 'true' ]]; then
+            git apply --index "$dossier/correctifs.patch"
+          else
+            cp "$dossier/migrations.yml" .github/workflows/migrations.yml
+            git add .github/workflows/migrations.yml
+          fi
           git diff --cached --check
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Mettre à jour les actions GitHub de Skillmap"
-          branche="automation/skillmap-actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          arbre=$(git write-tree)
+          branche="$prefixe${GITHUB_SHA:0:12}-${arbre:0:12}"
+          ref="refs/heads/$branche"
           gh auth setup-git
-          git push origin "HEAD:refs/heads/$branche"
-          gh pr create --base "$BASE" --head "$branche" --title "Mettre à jour les actions GitHub de Skillmap" \
+          distante=$(git ls-remote origin "$ref" | cut -f1)
+          if [[ -z "$distante" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "$titre"
+            git push origin "HEAD:$ref"
+          else
+            contenu=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$distante" --jq '.tree.sha + " " + .parents[0].sha')
+            if [[ "$contenu" != "$arbre $GITHUB_SHA" ]]; then
+              echo '::error::La branche de publication existe avec un contenu différent.'
+              exit 1
+            fi
+          fi
+          gh pr create --base "$BASE" --head "$branche" --title "$titre" \
             --body-file "$dossier/actions.md" >> "$GITHUB_STEP_SUMMARY"
