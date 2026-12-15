@@ -26,6 +26,7 @@
 # Pour changer de version de MySQL : modifier MYSQL_ACTUELLE / MYSQL_CIBLE
 # ci-dessous ET la liste de la matrice du job « schema ».
 # Le même workflow suit et propose les nouvelles versions des actions GitHub.
+# Il recherche aussi les vulnérabilités connues dans les actions référencées.
 # Les PR de sécurité ouvertes par Dependabot passent les mêmes contrôles.
 # Les exécutions sur la branche par défaut et les lancements manuels affichent
 # les alertes Dependabot ouvertes dans le résumé.
@@ -498,6 +499,48 @@ jobs:
             jq -r 'to_entries[] | "\(.key) : \(.value.result)"' <<< "$RESULTATS"
             exit 1
           fi
+
+  audit-actions:
+    name: Audit des dépendances GitHub Actions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer les workflows
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Installer zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          "$RUNNER_TEMP/zizmor/bin/python" -m pip install 'zizmor==1.32.0'
+
+      - name: Rechercher les actions vulnérables et publier le résultat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rapport="$RUNNER_TEMP/audit-actions.json"
+          "$RUNNER_TEMP/zizmor/bin/zizmor" --collect=workflows --strict-collection \
+            --no-progress --no-exit-codes --format=json-v1 . > "$rapport"
+
+          jq -r '
+            map(select(.ident == "known-vulnerable-actions")) as $resultats
+            | "### Vulnérabilités connues des actions GitHub\n",
+              if ($resultats | length) == 0 then
+                "Aucune action vulnérable détectée dans les workflows analysés."
+              else
+                "<ul>",
+                ($resultats[] | .determinations.severity as $gravite
+                  | .locations[] | select(.symbolic.kind == "Primary")
+                  | .symbolic.annotation as $avis
+                  | .symbolic.key.Local.verbatim_path as $fichier
+                  | (.concrete.location.start_point.row + 1) as $ligne
+                  | "<li><a href=\"https://github.com/advisories/\($avis | @uri)\">\($avis | @html)</a>"
+                    + " – \($gravite | @html) · <code>\($fichier | @html):\($ligne)</code>"
+                    + " · <code>\(.concrete.feature | sub("\\s+$"; "") | @html)</code></li>"),
+                "</ul>"
+              end
+          ' "$rapport" >> "$GITHUB_STEP_SUMMARY"
 
   alertes-dependabot:
     name: Alertes de sécurité Dependabot
