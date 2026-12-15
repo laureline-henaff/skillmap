@@ -1,4 +1,4 @@
-"""Prépare une mise à jour des actions GitHub du bot de migrations."""
+"""Prépare une mise à jour des actions GitHub de Maintenance Skillmap."""
 
 import argparse
 import re

@@ -1,4 +1,4 @@
-# Bot de gestion des migrations de skillmap : migrations de schéma et
+# Maintenance de Skillmap : migrations de schéma et
 # migrations de version du serveur MySQL.
 #
 # Contrôles (sans base) :
@@ -26,8 +26,11 @@
 # Pour changer de version de MySQL : modifier MYSQL_ACTUELLE / MYSQL_CIBLE
 # ci-dessous ET la liste de la matrice du job « schema ».
 # Le même workflow suit et propose les nouvelles versions des actions GitHub.
+# Les PR de sécurité ouvertes par Dependabot passent les mêmes contrôles.
+# Les exécutions sur la branche par défaut et les lancements manuels affichent
+# les alertes Dependabot ouvertes dans le résumé.
 
-name: Bot migrations
+name: Maintenance Skillmap
 
 on:
   pull_request:
@@ -35,16 +38,18 @@ on:
       - "migrations/**"
       - "migrer.php"
       - "utils.php"
-      - ".github/workflows/migrations.yml"
+      - ".github/workflows/**"
       - ".github/bot-migrations/**"
+      - ".github/dependabot.yml"
   push:
     branches: [main]
     paths:
       - "migrations/**"
       - "migrer.php"
       - "utils.php"
-      - ".github/workflows/migrations.yml"
+      - ".github/workflows/**"
       - ".github/bot-migrations/**"
+      - ".github/dependabot.yml"
   schedule:
     # Chaque lundi : les images mysql:X.Y suivent les versions correctives,
     # ce passage vérifie que les migrations fonctionnent toujours avec elles.
@@ -435,11 +440,16 @@ jobs:
       - name: Rédiger le rapport
         env:
           RESULTATS: ${{ toJSON(needs) }}
+          AUTEUR_PR: ${{ github.event.pull_request.user.login }}
         run: |
           mkdir -p "$RUNNER_TEMP/rapports" && cd "$RUNNER_TEMP/rapports"
           {
             echo "<!-- bot-migrations -->"
-            echo "## 🗄️ Bot migrations"
+            echo "## Maintenance Skillmap"
+            echo
+            if [[ "$AUTEUR_PR" == 'dependabot[bot]' ]]; then
+              echo "Contrôles de la mise à jour proposée par Dependabot."
+            fi
             echo
             if jq -e 'to_entries | any(.value.result != "success")' <<< "$RESULTATS" >/dev/null; then
               echo "**Des vérifications ont échoué** : corrigez les points marqués ❌ avant de fusionner."
@@ -457,11 +467,11 @@ jobs:
           cat "$RUNNER_TEMP/rapport.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commenter la pull request
-        # Les pull requests venant d'un fork n'ont pas le droit d'écrire de commentaire :
-        # le rapport reste alors visible dans le résumé de l'exécution.
+        # Les PR de forks et de Dependabot utilisent un jeton en lecture seule.
         if: >-
           github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.user.login != 'dependabot[bot]'
         uses: actions/github-script@v9
         with:
           script: |
@@ -488,6 +498,41 @@ jobs:
             jq -r 'to_entries[] | "\(.key) : \(.value.result)"' <<< "$RESULTATS"
             exit 1
           fi
+
+  alertes-dependabot:
+    name: Alertes de sécurité Dependabot
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      vulnerability-alerts: read
+    steps:
+      - name: Ajouter les alertes ouvertes au résumé
+        uses: actions/github-script@v9
+        with:
+          retries: 2
+          script: |
+            const { owner, repo } = context.repo;
+            const alertes = await github.paginate('GET /repos/{owner}/{repo}/dependabot/alerts', {
+              owner, repo, state: 'open', per_page: 100,
+            });
+            if (alertes.length === 0) return;
+
+            const texte = valeur => String(valeur).replaceAll('&', '&amp;')
+              .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+            const lignes = alertes.map(alerte => {
+              const { package: paquet } = alerte.dependency;
+              const gravite = alerte.security_vulnerability.severity;
+              const version = alerte.security_vulnerability.first_patched_version?.identifier;
+              const correctif = version ? `<code>${texte(version)}</code>` : 'non indiquée';
+              const url = `${context.serverUrl}/${owner}/${repo}/security/dependabot/${alerte.number}`;
+              return `<a href="${url}">Alerte nº ${alerte.number}</a> – `
+                + `<code>${texte(paquet.name)}</code> (${texte(paquet.ecosystem)}), `
+                + `gravité ${texte(gravite)}, version corrigée ${correctif}.`;
+            });
+            await core.summary.addHeading('Alertes de sécurité Dependabot', 3).addList(lignes).write();
 
   veille-actions:
     name: Suivre les versions des actions GitHub
