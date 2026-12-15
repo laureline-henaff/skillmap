@@ -87,9 +87,9 @@ La première migration crée les tables avec `CREATE TABLE IF NOT EXISTS` : elle
 
 <!-- readme-sync:end -->
 
-### Bot migrations
+### Maintenance Skillmap
 
-Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur chaque pull request qui touche aux migrations ou à leur outillage, après chaque fusion sur `main`, chaque lundi (les images MySQL recevant les versions correctives) et à la demande. Il utilise des serveurs MySQL jetables.
+Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur les pull requests qui touchent aux migrations, à leur outillage ou aux workflows GitHub Actions, ainsi que lors d’un changement de ces fichiers sur `main`, chaque lundi et à la demande. Il utilise des serveurs MySQL jetables.
 
 **Contrôles**
 
@@ -108,13 +108,15 @@ Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur chaqu
 7. arrêt complet du serveur actuel puis redémarrage des mêmes fichiers de données sur la version cible (montée de version en place) ;
 8. vérification que les migrations sont intactes, que les données sont identiques à l'octet près et que l'application lit et écrit toujours dans la base.
 
-Le bot publie ensuite un commentaire sur la pull request avec le résultat de chaque étape et le schéma obtenu, mis à jour à chaque nouveau commit (et le même rapport dans le résumé de chaque exécution).
+Le workflow publie le résultat de chaque étape et le schéma obtenu dans le résumé de l’exécution. Il actualise aussi le commentaire des pull requests internes ouvertes par des contributeurs à chaque nouveau commit.
 
 Les versions de MySQL se changent en haut du workflow (`MYSQL_ACTUELLE`, `MYSQL_CIBLE`) et dans la matrice du job `schema`.
 
 **Monter son propre serveur MySQL de version** : faire une sauvegarde (`mysqldump`), lancer l'analyse de compatibilité sur son serveur avec `mysqlsh root@localhost:3306 -- util check-for-server-upgrade`, corriger ce qu'elle signale (notamment les comptes encore en `mysql_native_password`, qui n'existe plus en MySQL 9), puis installer la nouvelle version et lancer `php migrer.php verifier`.
 
 Le même workflow recherche chaque lundi les nouvelles versions majeures des actions GitHub. Il peut ouvrir une PR après les vérifications MySQL. Un lancement manuel reste en simulation tant que l’option `publier` est décochée.
+
+Les PR de sécurité ouvertes par Dependabot pour les actions GitHub passent les mêmes contrôles. Leur rapport figure dans le résumé de l’exécution. Sur la branche par défaut et lors des lancements manuels, le résumé affiche aussi les alertes Dependabot ouvertes, avec leur gravité et la version corrigée lorsqu’elle est connue. La création automatique des PR de sécurité dépend de l’option **Dependabot security updates** dans les paramètres GitHub du dépôt.
 
 Pour ouvrir une PR qui modifie le workflow, le bot utilise le secret `SKILLMAP_WORKFLOWS_TOKEN`, autorisé à écrire les contenus, les pull requests et les workflows de Skillmap. Sans ce secret, il joint le fichier candidat à l’exécution.
 
