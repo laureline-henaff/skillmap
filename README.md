@@ -116,6 +116,8 @@ Les versions de MySQL se changent en haut du workflow (`MYSQL_ACTUELLE`, `MYSQL_
 
 Le même workflow recherche chaque lundi les nouvelles versions majeures des actions GitHub. Il peut ouvrir une PR après les vérifications MySQL. Un lancement manuel reste en simulation tant que l’option `publier` est décochée.
 
+À chaque exécution, zizmor compare les références des actions utilisées dans les workflows aux avis de sécurité publics de GitHub. Le résumé indique les avis détectés, leur gravité et les lignes concernées. L’audit signale les vulnérabilités sans bloquer la PR. Une erreur d’analyse fait échouer le job.
+
 Les PR de sécurité ouvertes par Dependabot pour les actions GitHub passent les mêmes contrôles. Leur rapport figure dans le résumé de l’exécution. Sur la branche par défaut et lors des lancements manuels, le résumé affiche aussi les alertes Dependabot ouvertes, avec leur gravité et la version corrigée lorsqu’elle est connue. La création automatique des PR de sécurité dépend de l’option **Dependabot security updates** dans les paramètres GitHub du dépôt.
 
 Pour ouvrir une PR qui modifie le workflow, le bot utilise le secret `SKILLMAP_WORKFLOWS_TOKEN`, autorisé à écrire les contenus, les pull requests et les workflows de Skillmap. Sans ce secret, il joint le fichier candidat à l’exécution.
