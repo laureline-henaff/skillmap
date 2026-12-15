@@ -89,7 +89,7 @@ La première migration crée les tables avec `CREATE TABLE IF NOT EXISTS` : elle
 
 ### Maintenance Skillmap
 
-Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur les pull requests qui touchent aux migrations, à leur outillage ou aux workflows GitHub Actions, ainsi que lors d’un changement de ces fichiers sur `main`, chaque lundi et à la demande. Il utilise des serveurs MySQL jetables.
+Le workflow GitHub Actions `.github/workflows/migrations.yml` se lance sur les pull requests qui touchent aux migrations, à leur outillage ou aux workflows GitHub Actions, ainsi que lors d’un changement de ces fichiers sur `main`, tous les jours et à la demande. Le lundi, il lance aussi les vérifications complètes sur des serveurs MySQL jetables. Les autres passages planifiés sont réservés aux correctifs de sécurité des actions GitHub.
 
 **Contrôles**
 
@@ -114,13 +114,13 @@ Les versions de MySQL se changent en haut du workflow (`MYSQL_ACTUELLE`, `MYSQL_
 
 **Monter son propre serveur MySQL de version** : faire une sauvegarde (`mysqldump`), lancer l'analyse de compatibilité sur son serveur avec `mysqlsh root@localhost:3306 -- util check-for-server-upgrade`, corriger ce qu'elle signale (notamment les comptes encore en `mysql_native_password`, qui n'existe plus en MySQL 9), puis installer la nouvelle version et lancer `php migrer.php verifier`.
 
-Le même workflow recherche chaque lundi les nouvelles versions majeures des actions GitHub. Il peut ouvrir une PR après les vérifications MySQL. Un lancement manuel reste en simulation tant que l’option `publier` est décochée.
+Le même workflow recherche chaque lundi les nouvelles versions majeures des actions GitHub. Il peut ouvrir une PR après les vérifications MySQL.
 
 À chaque exécution, zizmor compare les références des actions utilisées dans les workflows aux avis de sécurité publics de GitHub. Le résumé indique les avis détectés, leur gravité et les lignes concernées. L’audit signale les vulnérabilités sans bloquer la PR. Une erreur d’analyse fait échouer le job.
 
-Les PR de sécurité ouvertes par Dependabot pour les actions GitHub passent les mêmes contrôles. Leur rapport figure dans le résumé de l’exécution. Sur la branche par défaut et lors des lancements manuels, le résumé affiche aussi les alertes Dependabot ouvertes, avec leur gravité et la version corrigée lorsqu’elle est connue. La création automatique des PR de sécurité dépend de l’option **Dependabot security updates** dans les paramètres GitHub du dépôt.
+Quand un avis indique un tag correctif applicable, le workflow prépare un patch qui épingle l’action au commit de ce tag. Il relance l’audit sur le patch et ouvre une PR si les références corrigées passent la vérification. La PR passe ensuite les contrôles habituels. Le résumé continue d’afficher les avis qui nécessitent une intervention manuelle. Le workflow donne la priorité aux correctifs de sécurité et garde une seule PR automatique de sécurité ouverte à la fois.
 
-Pour ouvrir une PR qui modifie le workflow, le bot utilise le secret `SKILLMAP_WORKFLOWS_TOKEN`, autorisé à écrire les contenus, les pull requests et les workflows de Skillmap. Sans ce secret, il joint le fichier candidat à l’exécution.
+La publication est automatique sur `main` lors des passages planifiés et, pour les correctifs de sécurité, après un changement suivi par le workflow. Un lancement manuel sur `main` publie seulement si l’option `publier` est cochée. Pour ouvrir les PR, créer le secret Actions `SKILLMAP_WORKFLOWS_TOKEN` avec un jeton GitHub limité à Skillmap et les permissions d’écriture **Contents**, **Pull requests** et **Workflows**. Le patch reste disponible en artefact si la publication échoue. Une fois la publication vérifiée, les mises à jour de sécurité de Dependabot peuvent être désactivées dans les paramètres du dépôt.
 
 ## Lancer le projet
 

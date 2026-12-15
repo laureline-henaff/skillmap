@@ -1,8 +1,0 @@
-version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    # Maintenance Skillmap propose déjà les mises à jour courantes.
-    open-pull-requests-limit: 0
