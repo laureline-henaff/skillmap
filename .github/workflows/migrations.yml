@@ -161,7 +161,7 @@ jobs:
 
       - name: Transmettre le rapport
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rapport-controles
           path: ${{ runner.temp }}/rapports/*.md
@@ -275,7 +275,7 @@ jobs:
 
       - name: Transmettre le rapport
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rapport-mysql-${{ matrix.mysql }}
           path: ${{ runner.temp }}/rapports/*.md
@@ -417,7 +417,7 @@ jobs:
 
       - name: Transmettre le rapport
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rapport-version-mysql
           path: ${{ runner.temp }}/rapports/*.md
@@ -434,7 +434,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Rassembler les rapports
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: rapport-*
           merge-multiple: true
@@ -565,7 +565,7 @@ jobs:
 
       - name: Transmettre les correctifs
         if: steps.correctifs.outputs.disponibles == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: skillmap-securite
           path: ${{ runner.temp }}/skillmap-securite/
@@ -608,7 +608,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.actions.outputs.changed == 'true'
         with:
           name: skillmap-actions
@@ -636,7 +636,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.audit-actions.outputs.correctifs == 'true' && 'skillmap-securite' || 'skillmap-actions' }}
           path: ${{ runner.temp }}/skillmap-actions
